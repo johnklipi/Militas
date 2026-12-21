@@ -1,10 +1,11 @@
 ﻿using BepInEx.Logging;
+using DG.Tweening;
 using HarmonyLib;
 using Polytopia.Data;
 using UnityEngine;
 using PolytopiaBackendBase.Common;
 
-namespace ModernWarfare;
+namespace Militas;
 
 public static class Main
 {
@@ -169,6 +170,72 @@ public static class Main
             gameState.TryGetUnit(targetTile.unit.id, out UnitState targetUnit);
             targetUnit.AddEffect(EnumCache<UnitEffect>.GetType("ionized"));
         }
+    }
+
+    // Nuclear explosion: when a unit with the ionize ability attacks, a puff with nuclear_explosion.png
+    // plays on the target tile when the hit lands. It copies the animation of the game's Puff (see Puff.StartAnimation),
+    // and takes its scale, timing and sorting from the "Blast" puff.
+    [HarmonyPostfix]
+    [HarmonyPatch(typeof(AttackReaction), nameof(AttackReaction.Execute))]
+    private static void AttackReaction_Execute(AttackReaction __instance)
+    {
+        AttackAction action = __instance.action;
+        if (action.Animation != AttackAction.AnimationType.Normal)
+            return;
+        Tile originTile = MapRenderer.Current.GetTileInstance(action.Origin);
+        Tile targetTile = MapRenderer.Current.GetTileInstance(action.Target);
+        if (originTile == null || targetTile == null || originTile.Unit == null || targetTile.IsHidden)
+            return;
+        if (!originTile.Unit.unitData.HasAbility(EnumCache<UnitAbility.Type>.GetType("ionize")))
+            return;
+
+        // Wait until the hit lands, like Unit.Attack does before it calls onComplete.
+        int delay = GetAttackHitDelay(originTile.Unit.unitData, action.Origin, action.Target);
+        GameManager.DelayCall(delay, new System.Action(() => SpawnNuclearExplosion(targetTile)));
+    }
+
+    // The time from the start of an attack until it hits, in milliseconds. A copy of the timing in Unit.Attack.
+    private static int GetAttackHitDelay(UnitData unitData, WorldCoordinates origin, WorldCoordinates target)
+    {
+        if (unitData.GetRange() < 2)
+            return 100;
+        float seconds = 0.2f + MapDataExtensions.ChebyshevDistance(origin, target) * 0.05f;
+        seconds *= unitData.weapon switch
+        {
+            UnitData.WeaponEnum.Sting => 0.5f,
+            UnitData.WeaponEnum.Gun or UnitData.WeaponEnum.Water => 1.5f,
+            UnitData.WeaponEnum.FireBlow or UnitData.WeaponEnum.Poison => 2f,
+            _ => 1f,
+        };
+        return (int)(seconds * 1000f);
+    }
+
+    private static void SpawnNuclearExplosion(Tile targetTile)
+    {
+        if (targetTile == null)
+            return;
+        Sprite? sprite = PolyMod.Registry.GetSprite("nuclear_explosion");
+        Puff? blast = ObjectPool.GetPooledObject<Puff>("Blast");
+        if (sprite == null || blast == null)
+            return;
+
+        // Scale so that at full size the explosion is exactly one tile wide.
+        float sizeFactor = MapRenderer.TILE_WIDTH / (sprite.bounds.size.x * blast.targetScale);
+
+        GameObject puff = new("militas_nuclear_puff");
+        puff.transform.position = targetTile.transform.TransformPoint(targetTile.VisualCenterObject.localPosition);
+        puff.transform.localScale = Vector3.one * blast.startScale * sizeFactor;
+        SpriteRenderer renderer = puff.AddComponent<SpriteRenderer>();
+        renderer.sprite = sprite;
+        renderer.sharedMaterial = blast.spriteRenderer.sharedMaterial;
+        renderer.sortingLayerID = blast.spriteRenderer.sortingLayerID;
+        renderer.sortingOrder = blast.spriteRenderer.sortingOrder;
+
+        Sequence sequence = DOTween.Sequence();
+        sequence.Append(puff.transform.DOScale(blast.targetScale * sizeFactor, blast.scaleDuration).SetEase(Ease.OutBack));
+        sequence.Append(puff.transform.DOMoveY(puff.transform.position.y + blast.yTranslation, blast.fadeDuration));
+        sequence.Join(renderer.DOFade(0f, blast.fadeDuration));
+        UnityEngine.Object.Destroy(puff, blast.scaleDuration + blast.fadeDuration + 0.1f);
     }
 
     [HarmonyPostfix]

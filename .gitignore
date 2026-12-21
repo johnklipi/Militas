@@ -403,3 +403,7 @@ FodyWeavers.xsd
 
 # Militas
 gld.json
+
+# PolyMod
+*.polymod
+local.props

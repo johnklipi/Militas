@@ -411,5 +411,9 @@
             "name": "unit_transportship_tint_warfare",
             "originType": "Outer"
         }
-    }
+    },
+	"nuclear_explosion": {
+		"pixelsPerUnit": 700,
+		"pivot": [0.5, 0.12]
+	}
 }
