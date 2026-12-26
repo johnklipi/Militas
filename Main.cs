@@ -325,6 +325,54 @@ public static class Main
     }
 
     [HarmonyPrefix]
+    [HarmonyPatch(typeof(UnitDataExtensions), nameof(UnitDataExtensions.CanPerformAnyAbility))]
+    private static bool UnitDataExtensions_CanPerformAnyAbility(ref bool __result, UnitState unitState, GameState gameState)
+    {
+        if (Application.platform != RuntimePlatform.Android)
+        {
+            return true;
+        }
+        __result = CanPerformAnyAbility(unitState, gameState);
+        return false;
+    }
+
+    private static bool CanPerformAnyAbility(UnitState unitState, GameState gameState)
+    {
+        TileData tile = gameState.Map.GetTile(unitState.coordinates);
+        if (unitState.CanRecover(gameState))
+        {
+            return true;
+        }
+        if (unitState.CanHealOthers(gameState) && tile.GetHealOptions(unitState.owner, gameState).Count > 0)
+        {
+            return true;
+        }
+        if (unitState.CanBePromoted(gameState) || unitState.CanFreezeArea(gameState) || unitState.CanBreakIce(gameState) || unitState.CanExplode(gameState))
+        {
+            return true;
+        }
+        if (!gameState.TryGetPlayer(unitState.owner, out PlayerState player))
+        {
+            return false;
+        }
+        if (gameState.GameLogicData.IsUnlocked(PlayerAbility.Type.Disband, player) && !unitState.moved && !unitState.attacked)
+        {
+            return true;
+        }
+        if (!unitState.HasAbility(UnitAbility.Type.Grow) && gameState.GameLogicData.TryGetData(unitState.type, out UnitData unitData))
+        {
+            foreach (UnitData upgrade in gameState.GameLogicData.GetUnlockedUpgradesForUnit(player, gameState, unitData))
+            {
+                if (player.CanAfford(upgrade))
+                {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    [HarmonyPrefix]
     [HarmonyPatch(typeof(UnitPopup), nameof(UnitPopup.AddStatsRow), typeof(string), typeof(string))]
     private static bool AddStatsRow(UnitPopup __instance, string name, ref string value)
     {
